@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ניהול מוקדים</title>
+<meta name="claude:search" content="ממשק לצפייה במוקדים הקיימים ולהוספת מוקד חדש לגיליון Google Sheets. מציג מפת נקודות לפי קואורדינטות, רשימה עם חיפוש וסינון לפי אזור, וטופס מילוי בעמודה אחת שנשמר ישירות כשורה חדשה בגיליון.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: מסודר ושקט, כלי עבודה של משרד תפעול
+   IDEA: לוח מוקדים במשרד – מפה נעוצה בסיכות לצד כרטסת
+   PICTURE: מפת נקודות לפי קו רוחב/אורך, צבע לפי אזור
+   COLOUR and TYPE: אבן #e7e4df, שחור, לבנה #c8371e, לוחות לבנים; Heebo
+   LAYOUT: מפה + כרטסת למעלה, טופס בעמודה אחת מתחת */
+:root{color-scheme:light dark;--bg:light-dark(#e7e4df,#171513);--ink:light-dark(#141210,#eee9e2);--panel:light-dark(#fff,#221f1c);--mute:light-dark(#6b655d,#a39b90);--line:light-dark(#d6d1c9,#3a3530);--acc:#c8371e;--ok:light-dark(#1f6b3a,#7fd49b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Heebo,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px);max-width:1320px;margin:0 auto}
+h1{font-size:clamp(30px,4vw,44px);line-height:1.05;margin:0 0 6px;font-weight:800;text-wrap:balance}
+h2{font-size:22px;margin:0 0 14px;font-weight:800}
+.sub{color:var(--mute);margin:0}
+.top{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:space-between;margin-bottom:18px}
+.stats{display:flex;gap:22px;flex-wrap:wrap}.stats b{display:block;font-size:28px;line-height:1}.stats span{font-size:13px;color:var(--mute)}
+.status{font-size:14px;color:var(--mute);margin-top:6px}.status.err{color:var(--acc)}
+.grid{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:18px}
+@media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:16px}
+.map{position:relative;height:min(78vh,720px);min-height:420px;padding:0;overflow:hidden}
+.map svg{position:absolute;inset:0;width:100%;height:100%}
+.legend{position:absolute;top:10px;inset-inline-start:10px;display:flex;flex-direction:column;gap:4px;font-size:13px;background:var(--panel);padding:8px 10px;border:1px solid var(--line);border-radius:4px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-inline-end:6px;vertical-align:middle}
+.tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font-size:13px;padding:4px 8px;border-radius:4px;white-space:nowrap;display:none}
+.ctrl{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+input,select,textarea{font:inherit;font-size:16px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:9px 10px;min-height:44px;width:100%}
+textarea{min-height:70px;resize:vertical}
+input:focus,select:focus,textarea:focus,button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.ctrl input{flex:2 1 200px}.ctrl select{flex:1 1 130px;width:auto}
+.list{max-height:min(66vh,620px);overflow:auto;border-top:1px solid var(--line)}
+.row{display:grid;grid-template-columns:12px minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 4px;border-bottom:1px solid var(--line);cursor:pointer}
+.row:hover,.row.sel{background:light-dark(#f4f1ec,#2b2723)}
+.row .dot{width:10px;height:10px;border-radius:50%}
+.row b{font-weight:700}.row small{color:var(--mute);display:block;font-size:13px}
+.row .t{font-size:14px;white-space:nowrap;text-align:left}
+.off{opacity:.55}
+.det{margin-top:12px;display:none}.det.on{display:block}
+.det dl{display:grid;grid-template-columns:8.5em minmax(0,1fr);gap:4px 10px;margin:0;font-size:15px}
+.det dt{color:var(--mute)}.det dd{margin:0;overflow-wrap:anywhere}
+.det a{color:var(--acc)}
+button{font:inherit;font-weight:700;min-height:44px;padding:8px 18px;border-radius:4px;border:1px solid var(--ink);background:var(--panel);color:var(--ink);cursor:pointer}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+button:disabled{opacity:.5;cursor:default}
+form{max-width:760px}
+fieldset{border:0;border-top:1px solid var(--line);margin:0;padding:16px 0 6px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}
+legend{font-weight:800;font-size:17px;padding:0}
+@media(max-width:600px){fieldset{grid-template-columns:minmax(0,1fr)}}
+label{display:flex;flex-direction:column;gap:4px;font-size:14px;font-weight:500}
+label.w{grid-column:1/-1}
+.req{color:var(--acc)}
+.hint{font-size:13px;color:var(--mute);font-weight:400}
+.warn{color:var(--acc);font-size:14px;min-height:1em}
+.acts{display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding-top:14px}
+.msg{font-size:15px}.msg.ok{color:var(--ok)}.msg.err{color:var(--acc)}
+.prev{font-size:13px;color:var(--mute);overflow-wrap:anywhere;margin-top:8px}
+</style>
+</head>
+<body>
+<div class="band">
+  <div class="top">
+    <div>
+      <h1>מוקדי השיעור – ישראל</h1>
+      <p class="sub">צפייה במוקדים הקיימים והוספת מוקד חדש ישירות לגיליון "פרטי המוקדים".</p>
+      <div class="status" id="status">טוען נתונים מהגיליון…</div>
+      <button type="button" id="grant" style="display:none;margin-top:8px">אישור גישה וטעינה</button>
+    </div>
+    <div class="stats" id="stats"></div>
+  </div>
+
+  <div class="grid">
+    <div class="panel map" id="map">
+      <svg id="svg" direction="ltr" aria-label="מפת מוקדים"></svg>
+      <div class="legend" id="legend"></div>
+      <div class="tip" id="tip"></div>
+    </div>
+    <div class="panel">
+      <div class="ctrl">
+        <input id="q" type="search" placeholder="חיפוש לפי עיר, שם, בית כנסת, אחראי…" aria-label="חיפוש">
+        <select id="fReg" aria-label="אזור"><option value="">כל האזורים</option></select>
+        <select id="fSt" aria-label="סטטוס"><option value="">כל הסטטוסים</option></select>
+      </div>
+      <div class="list" id="list"></div>
+      <div class="det" id="det"></div>
+    </div>
+  </div>
+</div>
+
+<div class="band">
+  <div class="panel">
+    <h2>הוספת מוקד חדש</h2>
+    <form id="frm" novalidate>
+      <fieldset><legend>פרטי המוקד</legend>
+        <label><span>עיר <span class="req">*</span></span><input name="city" list="dlCity" required></label>
+        <label><span>שם מוקד <span class="req">*</span></span><input name="name" required><span class="hint">למשל שם השכונה. אם אין – שם העיר</span></label>
+        <label><span>אזור <span class="req">*</span></span><input name="region" list="dlReg" required></label>
+        <label>סטטוס<select name="status"><option>פעיל</option><option>לא פעיל</option></select></label>
+        <label>מס' מוקד<input name="num" inputmode="numeric"><span class="hint" id="numHint"></span></label>
+        <label>ID<input name="id" dir="ltr"><span class="hint">נוצר אוטומטית, אפשר לשנות</span></label>
+        <div class="warn w" id="dup" style="grid-column:1/-1"></div>
+      </fieldset>
+      <fieldset><legend>זמנים ושידור</legend>
+        <label>ימי פעילות<input name="days" list="dlDays" value="כל השבוע"></label>
+        <label>שעת שידור<input name="time" list="dlTime" value="21:00" dir="ltr"></label>
+        <label>שידור<select name="live"><option>חי</option><option>חוזר</option></select></label>
+        <label class="w">הערות<input name="notes" list="dlNotes"></label>
+      </fieldset>
+      <fieldset><legend>מקום</legend>
+        <label class="w">שם בית הכנסת<input name="shul"></label>
+        <label>רחוב ומספר<input name="street"></label>
+        <label>רחוב + עיר<input name="full"><span class="hint">מתמלא לבד מהרחוב והעיר</span></label>
+        <label class="w">קישור למיקום (גוגל מפות / וייז)<input name="maplink" dir="ltr" type="url"><span class="hint">אם בקישור יש קואורדינטות – הן יילקחו ממנו</span></label>
+        <label>Lat (קו רוחב)<input name="lat" dir="ltr" inputmode="decimal" placeholder="31.7"></label>
+        <label>Lng (קו אורך)<input name="lng" dir="ltr" inputmode="decimal" placeholder="35.2"></label>
+        <span class="hint w" style="grid-column:1/-1">הנקודה תופיע במפה למעלה (בסימון מודגש) כדי לוודא שהמיקום נכון.</span>
+      </fieldset>
+      <fieldset><legend>אחראי וקבוצה</legend>
+        <label>אחראי<input name="owner"></label>
+        <label>טלפון<input name="phone" type="tel" dir="ltr"></label>
+        <label>דוא"ל<input name="email" type="email" dir="ltr"></label>
+        <label>קישור לקבוצה<input name="group" type="url" dir="ltr"></label>
+        <label class="w">אליאסים (שמות חיפוש נוספים)<input name="alias"><span class="hint">מופרדים בפסיקים</span></label>
+      </fieldset>
+      <div class="acts">
+        <button class="pri" type="submit" id="save">שמירה לגיליון</button>
+        <button type="button" id="clear">ניקוי</button>
+        <span class="msg" id="msg" role="status"></span>
+      </div>
+      <div class="prev" id="prev"></div>
+    </form>
+  </div>
+</div>
+
+<datalist id="dlCity"></datalist><datalist id="dlReg"></datalist><datalist id="dlDays"></datalist><datalist id="dlTime"></datalist><datalist id="dlNotes"></datalist>
+
+<script>
+{
+const SID='1ow4s7NqTe-eLxoFgXzft2oMfFyedZqNtaZojc5FrXaM';
+const SHEET="'עברית - ישראל'";
+const SRV='Google Sheets';
+const COLORS=['#c8371e','#1f5fa8','#2f8a4c','#b9801a','#7a3e9d','#0d7680','#555'];
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const safeUrl=u=>{const m=String(u||'').match(/https:\/\/\S+/);return m?m[0]:''};
+let rows=[],header=[],regColor={},sel=-1,mcp=null,draft=null;
+
+const F=['id','num','status','city','name','days','time','notes','live','region','shul','street','full','owner','phone','email','maplink','group','alias','lat','lng'];
+const rec=a=>{const o={};F.forEach((k,i)=>o[k]=String(a[i]??'').trim());o.la=parseFloat(o.lat);o.lo=parseFloat(o.lng);return o};
+const uniq=k=>[...new Set(rows.map(r=>r[k]).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'he'));
+
+function setStatus(t,err){const s=$('#status');s.textContent=t;s.className='status'+(err?' err':'')}
+
+function load(values){
+  header=values[0]||[];
+  rows=values.slice(1).filter(r=>r.some(c=>String(c).trim())).map(rec);
+  const regs=uniq('region');regColor={};regs.forEach((r,i)=>regColor[r]=COLORS[i%COLORS.length]);
+  fillSelect('#fReg',regs,'כל האזורים');fillSelect('#fSt',uniq('status'),'כל הסטטוסים');
+  for(const [id,k] of [['dlCity','city'],['dlReg','region'],['dlDays','days'],['dlTime','time'],['dlNotes','notes']])
+    $('#'+id).innerHTML=uniq(k).map(v=>`<option value="${esc(v)}">`).join('');
+  const act=rows.filter(r=>r.status==='פעיל').length;
+  $('#stats').innerHTML=[[rows.length,'מוקדים'],[act,'פעילים'],[uniq('city').length,'ערים'],[regs.length,'אזורים']].map(([n,l])=>`<div><b>${n}</b><span>${l}</span></div>`).join('');
+  $('#legend').innerHTML=regs.map(r=>`<div><i style="background:${regColor[r]}"></i>${esc(r)}</div>`).join('');
+  const nums=rows.map(r=>parseInt(r.num)).filter(n=>!isNaN(n));
+  const next=nums.length?Math.max(...nums)+1:1;
+  const ni=$('[name=num]');if(!ni.dataset.touched)ni.value=next;
+  $('#numHint').textContent='המספר הבא הפנוי: '+next;
+  if(!$('[name=id]').dataset.touched)$('[name=id]').value=newId();
+  render();checkDup();
+}
+function fillSelect(sel,vals,first){const el=$(sel),cur=el.value;el.innerHTML=`<option value="">${first}</option>`+vals.map(v=>`<option>${esc(v)}</option>`).join('');el.value=vals.includes(cur)?cur:''}
+function newId(){const ids=new Set(rows.map(r=>r.id));let id;do{id=String(Math.floor(1e6+Math.random()*9e6))}while(ids.has(id));return id}
+
+function filtered(){
+  const q=$('#q').value.trim(),rg=$('#fReg').value,st=$('#fSt').value;
+  return rows.map((r,i)=>({r,i})).filter(({r})=>(!rg||r.region===rg)&&(!st||r.status===st)&&(!q||[r.city,r.name,r.shul,r.owner,r.alias,r.street,r.num,r.id].join(' ').includes(q)));
+}
+function render(){
+  const list=filtered();
+  $('#list').innerHTML=list.length?list.map(({r,i})=>`<div class="row${i===sel?' sel':''}${r.status&&r.status!=='פעיל'?' off':''}" data-i="${i}" tabindex="0"><span class="dot" style="background:${regColor[r.region]||'#999'}"></span><div><b>${esc(r.city)}${r.name&&r.name!==r.city?' – '+esc(r.name):''}</b><small>${esc(r.shul||'—')}${r.num?' · מוקד '+esc(r.num):''}</small></div><div class="t">${esc(r.time)}${r.live?' · '+esc(r.live):''}</div></div>`).join(''):'<p class="sub" style="padding:12px 4px">לא נמצאו מוקדים.</p>';
+  drawMap(new Set(list.map(x=>x.i)));showDet();
+}
+function showDet(){
+  const d=$('#det');if(sel<0||!rows[sel]){d.className='det';return}
+  const r=rows[sel];const L=(u,t)=>{const s=safeUrl(u);return s?`<a href="${esc(s)}" target="_blank" rel="noopener">${t}</a>`:esc(u)};
+  const items=[['סטטוס',esc(r.status)],['ימי פעילות',esc(r.days)],['שעה',esc(r.time)+(r.live?' ('+esc(r.live)+')':'')],['הערות',esc(r.notes)],['אזור',esc(r.region)],['בית כנסת',esc(r.shul)],['כתובת',esc(r.full||r.street)],['אחראי',esc(r.owner)],['טלפון',esc(r.phone)],['דוא"ל',esc(r.email)],['מיקום',L(r.maplink,'פתיחה במפה')],['קבוצה',L(r.group,'קישור לקבוצה')],['אליאסים',esc(r.alias)],['ID',esc(r.id)]].filter(x=>x[1]);
+  d.innerHTML=`<h2 style="margin-top:6px">${esc(r.city)} – ${esc(r.name)}</h2><dl>${items.map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl><div class="acts"><button type="button" id="copyTpl">שימוש כתבנית למוקד חדש</button></div>`;
+  d.className='det on';
+  $('#copyTpl').onclick=()=>{const f=$('#frm');for(const k of ['city','region','days','time','live','notes','alias'])if(f[k])f[k].value=r[k]||f[k].value;f.name.value='';f.scrollIntoView({behavior:'smooth'});updPrev()};
+}
+
+function drawMap(vis){
+  const s=$('#svg'),W=s.clientWidth,H=s.clientHeight;if(!W||!H)return;
+  const pts=rows.map((r,i)=>({r,i})).filter(({r})=>r.la>29&&r.la<34&&r.lo>34&&r.lo<36.5);
+  if(draft)pts.push({r:draft,i:-2});
+  let la0=29.4,la1=33.4,lo0=34.2,lo1=35.95;
+  if(pts.length){la0=Math.min(...pts.map(p=>p.r.la))-.12;la1=Math.max(...pts.map(p=>p.r.la))+.12;lo0=Math.min(...pts.map(p=>p.r.lo))-.15;lo1=Math.max(...pts.map(p=>p.r.lo))+.15}
+  const k=Math.cos(31.7*Math.PI/180),pad=30;
+  const sc=Math.min((W-2*pad)/((lo1-lo0)*k),(H-2*pad)/(la1-la0));
+  const ox=(W-(lo1-lo0)*k*sc)/2,oy=(H-(la1-la0)*sc)/2;
+  const X=lo=>ox+(lo-lo0)*k*sc,Y=la=>oy+(la1-la)*sc;
+  let g='';
+  for(let la=Math.ceil(la0*2)/2;la<=la1;la+=.5)g+=`<line x1="0" x2="${W}" y1="${Y(la)}" y2="${Y(la)}" stroke="var(--line)" stroke-dasharray="2 4"/><text x="${W-6}" y="${Y(la)-4}" text-anchor="end" font-size="11" fill="var(--mute)">${la.toFixed(1)}°</text>`;
+  const ord=pts.filter(p=>p.i!==sel&&p.i!==-2).concat(pts.filter(p=>p.i===sel||p.i===-2));
+  g+=ord.map(({r,i})=>{
+    const x=X(r.lo),y=Y(r.la);
+    if(i===-2)return `<g><circle cx="${x}" cy="${y}" r="13" fill="none" stroke="var(--ink)" stroke-width="2" stroke-dasharray="3 3"/><circle cx="${x}" cy="${y}" r="6" fill="var(--ink)"/><text x="${x}" y="${y-18}" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">המוקד החדש</text></g>`;
+    const on=vis.has(i),c=regColor[r.region]||'#999',isS=i===sel;
+    return `<circle data-i="${i}" cx="${x}" cy="${y}" r="${isS?9:6}" fill="${c}" fill-opacity="${on?(r.status==='פעיל'?.9:.35):.12}" stroke="${isS?'var(--ink)':'var(--panel)'}" stroke-width="${isS?2.5:1.5}" style="cursor:pointer"/>`;
+  }).join('');
+  s.innerHTML=g;
+}
+const ro=new ResizeObserver(()=>drawMap(new Set(filtered().map(x=>x.i))));ro.observe($('#map'));
+
+function pick(i){sel=i;render();const el=document.querySelector(`.row[data-i="${i}"]`);if(el)el.scrollIntoView({block:'nearest'});}
+$('#list').addEventListener('click',e=>{const r=e.target.closest('.row');if(r)pick(+r.dataset.i)});
+$('#list').addEventListener('keydown',e=>{if(e.key==='Enter'){const r=e.target.closest('.row');if(r)pick(+r.dataset.i)}});
+$('#svg').addEventListener('click',e=>{const c=e.target.closest('circle[data-i]');if(c)pick(+c.dataset.i)});
+$('#svg').addEventListener('mousemove',e=>{const c=e.target.closest('circle[data-i]'),t=$('#tip');if(!c){t.style.display='none';return}const r=rows[+c.dataset.i],b=$('#map').getBoundingClientRect();t.textContent=r.city+(r.name&&r.name!==r.city?' – '+r.name:'');t.style.display='block';t.style.left=(e.clientX-b.left+12)+'px';t.style.top=(e.clientY-b.top-28)+'px'});
+for(const id of ['#q','#fReg','#fSt'])$(id).addEventListener('input',render);
+
+/* ---- form ---- */
+const f=$('#frm');
+function coordsFrom(u){const m=u.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/)||u.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/)||u.match(/[?&](?:q|ll|query)=(-?\d+\.\d+),\s*(-?\d+\.\d+)/);return m?[m[1],m[2]]:null}
+function checkDup(){
+  const c=f.city.value.trim(),n=f.name.value.trim();
+  const d=c&&n&&rows.find(r=>r.city===c&&r.name===n);
+  const dn=f.num.value.trim()&&rows.find(r=>r.num===f.num.value.trim());
+  const di=f.id.value.trim()&&rows.find(r=>r.id===f.id.value.trim());
+  $('#dup').textContent=[d&&`כבר קיים מוקד "${c} – ${n}" בגיליון.`,dn&&`מס' מוקד ${f.num.value} כבר בשימוש.`,di&&'ה-ID כבר קיים.'].filter(Boolean).join(' ');
+}
+function updPrev(){
+  const la=parseFloat(f.lat.value),lo=parseFloat(f.lng.value);
+  draft=(la>29&&la<34&&lo>34&&lo<36.5)?{la,lo}:null;
+  drawMap(new Set(filtered().map(x=>x.i)));
+  $('#prev').textContent=f.city.value?'השורה שתתווסף: '+rowVals().filter(Boolean).join(' | '):'';
+}
+function rowVals(){return F.map(k=>(f[k]?.value||'').trim())}
+f.addEventListener('input',e=>{
+  const n=e.target.name;if(n==='num'||n==='id')e.target.dataset.touched=1;
+  if(n==='city'||n==='street'){if(!f.full.dataset.touched)f.full.value=[f.street.value.trim(),f.city.value.trim()].filter(Boolean).join(', ')}
+  if(n==='full')f.full.dataset.touched=1;
+  if(n==='city'){if(!f.alias.dataset.touched)f.alias.value=f.city.value.trim();const ex=rows.find(r=>r.city===f.city.value.trim());if(ex&&!f.region.value)f.region.value=ex.region}
+  if(n==='alias')f.alias.dataset.touched=1;
+  if(n==='maplink'){const c=coordsFrom(f.maplink.value);if(c){f.lat.value=c[0];f.lng.value=c[1]}}
+  checkDup();updPrev();$('#msg').textContent='';
+});
+$('#clear').onclick=()=>{f.reset();for(const el of f.elements)delete el.dataset.touched;draft=null;load([header,...rows.map(r=>F.map(k=>r[k]))]);updPrev();$('#msg').textContent=''};
+
+f.addEventListener('submit',async e=>{
+  e.preventDefault();const m=$('#msg');
+  const miss=['city','name','region'].filter(k=>!f[k].value.trim());
+  if(miss.length){m.className='msg err';m.textContent='יש למלא עיר, שם מוקד ואזור.';f[miss[0]].focus();return}
+  if($('#dup').textContent&&!f.dataset.confirm){f.dataset.confirm=1;m.className='msg err';m.textContent='יש כפילות (ראו למעלה). לחיצה נוספת תשמור בכל זאת.';return}
+  if(!mcp){m.className='msg err';m.textContent='אין חיבור לגיליון בתצוגה הזו – לא ניתן לשמור.';return}
+  const vals=rowVals();$('#save').disabled=true;m.className='msg';m.textContent='שומר…';
+  try{
+    await mcp.callTool(SRV,'append_values',{spreadsheetId:SID,range:SHEET+'!A1:U1',values:[vals]});
+    m.className='msg ok';m.textContent=`נשמר: ${vals[3]} – ${vals[4]}`;
+    rows.push(rec(vals));delete f.dataset.confirm;
+    const keep={region:f.region.value,days:f.days.value,time:f.time.value};
+    f.reset();for(const el of f.elements)delete el.dataset.touched;for(const k in keep)f[k].value=keep[k];
+    draft=null;load([header,...rows.map(r=>F.map(k=>r[k]))]);sel=rows.length-1;render();updPrev();
+    mcp.invalidate(SRV,'get_values').catch(()=>{});
+  }catch(err){
+    m.className='msg err';
+    const c=err&&err.code;
+    m.textContent=c==='needs_reauth'?'יש לחבר מחדש את Google Sheets בהגדרות Claude ← Connectors.':c==='server_not_connected'?'יש להוסיף את Google Sheets בהגדרות Claude ← Connectors.':c==='approval_required'||c==='not_in_manifest'?'השמירה דורשת אישור גישה לגיליון. אשרו ונסו שוב.':(c==='server_unavailable'||c==='upstream_error')?'לא התקבל אישור מהגיליון. ייתכן שהשורה נשמרה – בדקו ברשימה אחרי רענון לפני שמירה חוזרת.':'השמירה נכשלה: '+(err&&err.message||c||'');
+  }finally{$('#save').disabled=false}
+});
+
+/* ---- data ---- */
+$('#grant').onclick=async()=>{if(!mcp)return;try{const r=await mcp.callTool(SRV,'get_values',{spreadsheetId:SID,range:SHEET+'!A1:U2000'});let p=r.payload;if(p&&p.content&&!p.values)p=p.content;if(p&&p.values){load(p.values);$('#grant').style.display='none';setStatus('מעודכן מהגיליון')}}catch(e){setStatus('הגישה לא אושרה ('+(e&&e.code)+').',true)}};
+(async()=>{
+  mcp=window.claude?await window.claude.use('mcp'):null;
+  if(!mcp){setStatus('אין חיבור לגיליון בתצוגה הזו. פתחו את הדף ב-Claude עם החיבור ל-Google Sheets.',true);return}
+  mcp.watchTool(SRV,'get_values',{spreadsheetId:SID,range:SHEET+'!A1:U2000'},ev=>{
+    if(ev.type==='data'){
+      let p=ev.result.payload;if(p&&p.content&&!p.values)p=p.content;
+      const v=p&&p.values;if(!Array.isArray(v)){setStatus('התקבלה תשובה לא צפויה מהגיליון.',true);return}
+      load(v);
+      const at=ev.result.cache?new Date(ev.result.cache.storedAt):new Date();
+      setStatus('מעודכן מהגיליון · '+at.toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'}));
+    }else{
+      const c=ev.error.code;
+      if(c==='approval_required'||c==='not_in_manifest')$('#grant').style.display='';
+      if(['needs_reauth','server_not_connected','blocked_by_policy','approval_required','not_in_manifest'].includes(c)){rows=[];render();}
+      setStatus(c==='needs_reauth'?'יש לחבר מחדש את Google Sheets בהגדרות Claude ← Connectors.':c==='server_not_connected'?'יש להוסיף את Google Sheets בהגדרות Claude ← Connectors.':c==='approval_required'||c==='not_in_manifest'?'נדרש אישור גישה לגיליון.':'שגיאה בטעינה ('+c+'). הנתונים האחרונים נשארים מוצגים.',true);
+    }
+  },{refetchInterval:120000});
+})();
+}
+</script>
+</body>
+</html>
