@@ -1,0 +1,28 @@
+<script>
+const $=s=>document.querySelector(s);
+const $$=s=>[...document.querySelectorAll(s)];
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const call=(fn,...a)=>new Promise((ok,bad)=>google.script.run.withSuccessHandler(ok).withFailureHandler(bad)[fn](...a));
+const errText=e=>String((e&&e.message)||e||'').replace(/^(Error|Exception|שגיאה):\s*/i,'');
+const ils=n=>Number(n||0).toLocaleString('he-IL')+' ₪';
+const STC={'ממתין לתשלום':'s-wait','שולם לרכז':'s-paid','ממתין לאישור':'s-pend','סופי':'s-final','בוטל':'s-cancel','אושר':'s-final','נדחה':'s-cancel'};
+const chip=s=>`<span class="chip ${STC[s]||''}">${esc(s)}</span>`;
+const intl=p=>{let d=String(p||'').replace(/\D/g,'');if(d[0]==='0')d='972'+d.slice(1);return d};
+const wa=(p,t)=>'https://wa.me/'+intl(p)+(t?'?text='+encodeURIComponent(t):'');
+const tel=p=>`<a href="tel:${esc(String(p).replace(/[^\d+]/g,''))}" dir="ltr">${esc(p)}</a>`;
+const store={get:k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
+const params=()=>new Promise(ok=>{try{google.script.url.getLocation(l=>ok(l.parameter||{}))}catch(e){ok({})}});
+const eventLine=e=>[e.hdate,e.date,e.time&&('בשעה '+e.time)].filter(Boolean).join(' · ');
+const navLink=a=>'https://waze.com/ul?navigate=yes&q='+encodeURIComponent(a);
+async function copy(text,btn){
+  try{await navigator.clipboard.writeText(text)}catch(e){const t=document.createElement('textarea');t.value=text;document.body.appendChild(t);t.select();document.execCommand('copy');t.remove()}
+  if(btn){const o=btn.textContent;btn.textContent='הועתק';setTimeout(()=>btn.textContent=o,1500)}
+}
+/** שער קוד גישה משותף לפאנל הניהול ולדף הכניסה. */
+function gate(key,onCode){
+  const g=$('#gate');
+  const ask=wrong=>{g.style.display='flex';$('#gateErr').textContent=wrong?'הקוד שגוי, נסו שוב.':'';$('#gateIn').value='';$('#gateIn').focus()};
+  $('#gateForm').addEventListener('submit',e=>{e.preventDefault();const c=$('#gateIn').value.trim();store.set(key,c);g.style.display='none';onCode(c)});
+  return {ask,code:()=>store.get(key)};
+}
+</script>

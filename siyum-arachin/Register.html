@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<?!= include('Styles') ?>
+</head>
+<body>
+<div class="wrap narrow">
+  <header class="hero">
+    <p class="kicker">הזמנה להשתתף</p>
+    <h1 id="title">סיום מסכת ערכין</h1>
+    <div class="facts" id="facts"><span class="status">טוען…</span></div>
+    <div class="meter hide" id="meter"><div class="bar"><i id="bar"></i></div><small id="left"></small></div>
+  </header>
+
+  <section class="panel" id="formPanel">
+    <h2>הרשמה</h2>
+    <form id="frm" novalidate>
+      <label><span>שם מלא <span class="req">*</span></span><input name="name" autocomplete="name" required></label>
+      <div class="two">
+        <label><span>טלפון נייד <span class="req">*</span></span><input name="phone" type="tel" inputmode="tel" dir="ltr" autocomplete="tel" required></label>
+        <label><span>מספר משתתפים <span class="req">*</span></span><input name="count" type="number" inputmode="numeric" min="1" value="1" required><span class="hint">כולל אותך</span></label>
+      </div>
+      <label><span>המוקד שלך <span class="req">*</span></span><select name="center" required><option value="">בחירת מוקד…</option></select></label>
+      <label id="namesBox" class="hide"><span>שמות שאר המשתתפים</span><textarea name="names" placeholder="שם בכל שורה"></textarea><span class="hint">לא חובה. עוזר בכניסה לאירוע.</span></label>
+      <div class="note" id="sum"></div>
+      <div class="acts"><button class="pri" type="submit" id="go">הרשמה</button><span class="msg" id="msg" role="status"></span></div>
+    </form>
+  </section>
+
+  <section class="panel hide" id="done" aria-live="polite"></section>
+
+  <section class="panel hide" id="closedPanel"><h2 id="closedTitle"></h2><p class="sub" id="closedText"></p></section>
+
+  <section class="panel">
+    <h3>נרשמת כבר? בדיקת סטטוס</h3>
+    <form id="chk" class="acts" novalidate style="display:flex">
+      <input name="phone" type="tel" inputmode="tel" dir="ltr" placeholder="מספר טלפון" aria-label="מספר טלפון" style="flex:1 1 180px;width:auto">
+      <button type="submit">בדיקה</button>
+    </form>
+    <div id="chkOut" style="margin-top:10px"></div>
+  </section>
+</div>
+
+<?!= include('Common') ?>
+<script>
+let info=null;
+const f=$('#frm');
+const centerOf=n=>info&&info.centers.find(c=>c.name===n);
+
+function render(){
+  const e=info.event;
+  $('#title').textContent=e.title||'סיום מסכת ערכין';
+  $('#facts').innerHTML=[`<span><b>${esc(eventLine(e))}</b></span>`,
+    e.hall||e.address?`<span>${esc([e.hall,e.address].filter(Boolean).join(', '))}${e.address?` · <a href="${navLink(e.address)}" target="_blank" rel="noopener">ניווט</a>`:''}</span>`:'',
+    `<span>השתתפות: ${ils(info.price)} למשתתף</span>`].join('');
+  const used=info.limit-info.left;
+  $('#meter').classList.remove('hide');
+  $('#bar').style.width=Math.min(100,used/info.limit*100)+'%';
+  $('#left').textContent=info.left>0?`נותרו ${info.left} מקומות מתוך ${info.limit}`:'כל המקומות נתפסו';
+  const sel=f.center,cur=sel.value;
+  sel.innerHTML='<option value="">בחירת מוקד…</option>'+info.centers.map(c=>`<option>${esc(c.name)}</option>`).join('');
+  sel.value=cur;
+  f.count.max=Math.min(info.maxGroup,Math.max(1,info.left));
+  const closed=info.closed||info.left<=0;
+  $('#formPanel').classList.toggle('hide',closed||!$('#done').classList.contains('hide'));
+  $('#closedPanel').classList.toggle('hide',!closed);
+  if(closed){$('#closedTitle').textContent=info.left<=0?'כל המקומות נתפסו':'ההרשמה סגורה';$('#closedText').textContent='אפשר לפנות לרכז המוקד שלך.'}
+  upd();
+}
+function upd(){
+  const n=Math.max(1,parseInt(f.count.value)||1),c=centerOf(f.center.value);
+  $('#namesBox').classList.toggle('hide',n<2);
+  $('#sum').innerHTML=`לתשלום: <b>${n>1?n+' × '+ils(info?info.price:0)+' = ':''}${ils(n*(info?info.price:0))}</b>, במזומן או בביט לרכז המוקד`+
+    (c?` – <b>${esc(c.coord)}</b>, ${tel(c.phone)}`:'')+'.<br><span class="hint">ההרשמה נעשית סופית אחרי שהרכז מעביר את התשלום והמנהלים מאשרים.</span>';
+}
+f.addEventListener('input',()=>{upd();$('#msg').textContent=''});
+
+f.addEventListener('submit',async e=>{
+  e.preventDefault();const m=$('#msg');
+  const d={name:f.name.value.trim(),phone:f.phone.value.trim(),center:f.center.value,count:f.count.value,names:f.names.value};
+  const bad=!d.name?'name':(!/\d{9}/.test(d.phone.replace(/\D/g,''))?'phone':(!d.center?'center':''));
+  if(bad){m.className='msg err';m.textContent={name:'נא למלא שם מלא.',phone:'נא למלא מספר טלפון תקין.',center:'נא לבחור מוקד.'}[bad];f[bad].focus();return}
+  $('#go').disabled=true;m.className='msg';m.textContent='שולח…';
+  try{
+    const r=await call('register',d);
+    store.set('arachinReg',JSON.stringify(Object.assign({name:d.name},r)));
+    showDone(Object.assign({name:d.name},r));
+    info.left=r.left;render();
+  }catch(err){m.className='msg err';m.textContent=errText(err)}
+  finally{$('#go').disabled=false}
+});
+
+function showDone(r){
+  const msg=`שלום ${r.coord}, נרשמתי לסיום מסכת ערכין (הרשמה מס' ${r.id}, ${r.count} משתתפים, ${r.name}). אשמח לתאם תשלום של ${ils(r.amount)}.`;
+  $('#done').innerHTML=`<p class="kicker">ההרשמה נקלטה</p><h2>תודה, ${esc(r.name)}</h2>
+  <div class="note">הרשמה מס' <b>${esc(r.id)}</b> · ${r.count} משתתפים · מוקד ${esc(r.center)}<br>
+  סטטוס: ${chip('ממתין לתשלום')}</div>
+  <p>כדי שההרשמה תהיה סופית, יש לשלם <b>${ils(r.amount)}</b> במזומן או בביט לרכז המוקד:<br>
+  <b>${esc(r.coord)}</b>, ${tel(r.coordPhone)}</p>
+  <div class="acts"><a class="btn pri" href="${wa(r.coordPhone,msg)}" target="_blank" rel="noopener">הודעה לרכז בוואטסאפ</a>
+  <button type="button" class="ghost" id="again">הרשמה נוספת</button></div>`;
+  $('#done').classList.remove('hide');$('#formPanel').classList.add('hide');
+  $('#again').onclick=()=>{f.reset();upd();$('#msg').textContent='';$('#done').classList.add('hide');render()};
+  $('#done').scrollIntoView({behavior:'smooth'});
+}
+
+$('#chk').addEventListener('submit',async e=>{
+  e.preventDefault();const o=$('#chkOut');o.innerHTML='<span class="status">בודק…</span>';
+  try{
+    const r=await call('checkStatus',e.target.phone.value);
+    o.innerHTML=r.length?r.map(g=>`<div class="item" style="grid-template-columns:minmax(0,1fr) auto"><div><b>הרשמה מס' ${esc(g.id)}</b><small>${esc(g.center)} · ${g.count} משתתפים · ${ils(g.amount)}</small></div>${chip(g.status)}</div>`).join(''):'<p class="sub">לא נמצאה הרשמה עם המספר הזה.</p>';
+  }catch(err){o.innerHTML=`<p class="msg err">${esc(errText(err))}</p>`}
+});
+
+call('getPublicInfo').then(r=>{info=r;render()}).catch(err=>{$('#facts').innerHTML=`<span class="status err">שגיאה בטעינה: ${esc(errText(err))}</span>`});
+</script>
+</body>
+</html>

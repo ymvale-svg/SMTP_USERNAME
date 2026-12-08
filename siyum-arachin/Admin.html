@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<?!= include('Styles') ?>
+</head>
+<body>
+<div class="wrap">
+  <header class="hero">
+    <p class="kicker">פאנל ניהול</p>
+    <h1 id="title">סיום מסכת ערכין</h1>
+    <p class="sub" id="ev"></p>
+    <div class="status" id="status">טוען…</div>
+  </header>
+
+  <div id="main" class="hide">
+    <div class="stats" id="stats"></div>
+    <div class="meter" style="margin:-6px 0 18px"><div class="bar"><i id="bar"></i></div><small id="barTxt"></small></div>
+
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" data-tab="proofs" aria-selected="true">אסמכתאות <span id="pendN"></span></button>
+      <button type="button" role="tab" data-tab="centers" aria-selected="false">מוקדים וקישורים</button>
+      <button type="button" role="tab" data-tab="regs" aria-selected="false">כל הנרשמים</button>
+    </div>
+
+    <section class="panel" data-pane="proofs">
+      <div class="acts" style="margin-bottom:12px">
+        <label style="flex-direction:row;align-items:center;gap:8px">מאשר/ת:<select id="me" style="width:auto"></select></label>
+        <label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="showDone" style="width:20px;min-height:0"> הצגת אסמכתאות שטופלו</label>
+      </div>
+      <div id="proofs"></div>
+    </section>
+
+    <section class="panel hide" data-pane="centers">
+      <div class="note" style="margin-bottom:14px">קישור ההרשמה להפצה: <a id="pubLink" target="_blank" rel="noopener" dir="ltr"></a> <button type="button" class="sm ghost" id="copyPub">העתקה</button><br>
+      דף הכניסה לאירוע: <span id="doorLink" dir="ltr"></span> <button type="button" class="sm ghost" id="copyDoor">העתקה</button></div>
+      <div class="scroll"><table id="centers"></table></div>
+    </section>
+
+    <section class="panel hide" data-pane="regs">
+      <div class="ctrl">
+        <input id="q" type="search" placeholder="חיפוש לפי שם, טלפון או מספר הרשמה" aria-label="חיפוש">
+        <select id="fC" aria-label="מוקד"></select>
+        <select id="fS" aria-label="סטטוס"></select>
+      </div>
+      <p class="sub" id="regsSum" style="font-size:14px;margin-bottom:6px"></p>
+      <div class="list" id="regs"></div>
+    </section>
+  </div>
+</div>
+
+<div class="gate" id="gate">
+  <form id="gateForm" class="panel">
+    <h2>קוד ניהול</h2>
+    <label>הקלידו את הקוד<input id="gateIn" type="password" autocomplete="current-password"></label>
+    <div class="msg err" id="gateErr"></div>
+    <div class="acts" style="margin-top:8px"><button class="pri" type="submit">כניסה</button></div>
+  </form>
+</div>
+
+<?!= include('Common') ?>
+<script>
+const ST=['ממתין לתשלום','שולם לרכז','ממתין לאישור','סופי','בוטל'];
+let D=null,tab='proofs';
+const G=gate('arachinAdmin',()=>load());
+
+async function load(){
+  try{
+    D=await call('adminData',G.code());render();
+    $('#status').className='status';$('#status').textContent='מעודכן · '+new Date().toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'});
+  }catch(err){
+    const t=errText(err);
+    if(t.includes('ACCESS_DENIED')){$('#status').textContent='נדרש קוד ניהול.';G.ask(!!G.code());return}
+    if(t.includes('NO_CODE_SET')){$('#status').className='status err';$('#status').textContent='לא הוגדר קוד ניהול. יש להוסיף מאפיין סקריפט ADMIN_CODE (ראו בהוראות).';return}
+    $('#status').className='status err';$('#status').textContent='שגיאה בטעינה: '+t;
+  }
+}
+const part=(s,c)=>D.regs.filter(g=>g.status===s&&(!c||g.center===c)).reduce((t,g)=>t+g.count,0);
+
+function render(){
+  $('#main').classList.remove('hide');
+  $('#title').textContent=D.event.title||'סיום מסכת ערכין';
+  $('#ev').textContent=[eventLine(D.event),D.event.hall].filter(Boolean).join(' · ')+(D.closed?' · ההרשמה סגורה':'');
+  const pend=D.proofs.filter(p=>p.status==='ממתין לאישור');
+  $('#stats').innerHTML=[[D.used,'משתתפים רשומים'],[D.limit-D.used,'מקומות פנויים'],[part('סופי'),'רישום סופי'],[part('ממתין לאישור'),'ממתינים לאישור'],[part('ממתין לתשלום')+part('שולם לרכז'),'טרם שולם למנהלים'],[ils(part('סופי')*D.price),'התקבל (מאושר)']]
+    .map(([n,l])=>`<div><b>${n}</b><span>${l}</span></div>`).join('');
+  $('#bar').style.width=Math.min(100,D.used/D.limit*100)+'%';
+  $('#barTxt').textContent=`${D.used} מתוך ${D.limit} מקומות`;
+  $('#pendN').textContent=pend.length?'('+pend.length+')':'';
+  const me=$('#me'),mv=me.value||store.get('arachinMe');
+  me.innerHTML='<option value="">בחירה…</option>'+D.admins.map(a=>`<option>${esc(a.name)}</option>`).join('');me.value=mv;
+  proofs();centers();filters();regs();
+}
+
+/* ---------- אסמכתאות ---------- */
+function proofs(){
+  const all=D.proofs.slice().reverse().filter(p=>$('#showDone').checked||p.status==='ממתין לאישור');
+  $('#proofs').innerHTML=all.length?all.map(p=>{
+    const rs=p.regs.map(id=>D.regs.find(g=>g.id===id)).filter(Boolean);
+    const n=rs.reduce((t,g)=>t+g.count,0),exp=n*D.price,diff=p.amount!==exp;
+    return `<article class="panel" style="margin-bottom:12px;background:var(--soft)">
+      <div class="acts" style="justify-content:space-between"><h3 style="margin:0">אסמכתה ${esc(p.id)} · ${esc(p.center)}</h3>${chip(p.status)}</div>
+      <p style="margin:6px 0">הועבר ל<b>${esc(p.payee)}</b>: <b>${ils(p.amount)}</b>${diff?` <span class="chip s-wait">צפוי ${ils(exp)}</span>`:''} · ${n} משתתפים · ${esc(p.date)}</p>
+      <p class="sub" style="font-size:14px;margin:0 0 8px">${rs.map(g=>`${esc(g.name)} (${g.count})`).join(' · ')}</p>
+      ${p.note?`<p class="note" style="margin:0 0 8px">${esc(p.note)}</p>`:''}
+      ${p.by?`<p class="sub" style="font-size:14px">טופל ע"י ${esc(p.by)} · ${esc(p.at)}</p>`:''}
+      <div class="fileBox" id="file-${esc(p.id)}"></div>
+      <div class="acts">
+        <button type="button" class="ghost" data-view="${esc(p.id)}">הצגת האסמכתה</button>
+        ${p.status==='ממתין לאישור'?`<button type="button" class="okb" data-ok="${esc(p.id)}">אישור – הרישום סופי</button><button type="button" class="ghost" data-no="${esc(p.id)}">דחייה</button>`:''}
+        <span class="msg" id="pm-${esc(p.id)}"></span>
+      </div></article>`}).join(''):'<p class="empty">אין אסמכתאות שממתינות לאישור.</p>';
+}
+$('#showDone').onchange=proofs;
+$('#me').onchange=e=>store.set('arachinMe',e.target.value);
+$('#proofs').addEventListener('click',async e=>{
+  const v=e.target.closest('[data-view]'),ok=e.target.closest('[data-ok]'),no=e.target.closest('[data-no]');
+  if(v){
+    const box=$('#file-'+v.dataset.view);if(box.innerHTML){box.innerHTML='';return}
+    box.innerHTML='<p class="status">טוען קובץ…</p>';
+    try{
+      const f=await call('adminProofFile',G.code(),v.dataset.view),src='data:'+f.type+';base64,'+f.data;
+      if(f.type.startsWith('image/'))box.innerHTML=`<img src="${src}" alt="אסמכתה" style="max-width:100%;max-height:70vh;border:1px solid var(--line);border-radius:6px;margin-bottom:10px">`;
+      else{const b=new Blob([Uint8Array.from(atob(f.data),c=>c.charCodeAt(0))],{type:f.type});box.innerHTML=`<p><a href="${URL.createObjectURL(b)}" download="${esc(f.name)}" target="_blank">הורדת הקובץ (${esc(f.name)})</a></p>`}
+    }catch(err){box.innerHTML=`<p class="msg err">${esc(errText(err))}</p>`}
+    return;
+  }
+  const b=ok||no;if(!b)return;
+  const id=b.dataset.ok||b.dataset.no,m=$('#pm-'+id),by=$('#me').value;
+  if(!by){m.className='msg err';m.textContent='יש לבחור למעלה מי מאשר.';$('#me').focus();return}
+  let note='';
+  if(no){note=prompt('סיבת הדחייה (תוצג לרכז):');if(!note)return}
+  else if(!confirm('לאשר את האסמכתה? כל ההרשמות שהיא מכסה יהפכו לסופיות.'))return;
+  b.disabled=true;m.className='msg';m.textContent='שומר…';
+  try{await call('adminDecide',G.code(),id,!!ok,by,note);await load()}
+  catch(err){m.className='msg err';m.textContent=errText(err);b.disabled=false}
+});
+
+/* ---------- מוקדים ---------- */
+function centers(){
+  $('#pubLink').href=D.url;$('#pubLink').textContent=D.url;
+  $('#doorLink').textContent=D.url+'?door=1';
+  const rows=D.centers.map(c=>{
+    const regs=D.regs.filter(g=>g.center===c.name&&g.status!=='בוטל');
+    const msg=`שלום ${c.coord}, זה הקישור האישי שלך לניהול הנרשמים של מוקד ${c.name} לסיום מסכת ערכין:\n${c.link}\nבקישור רואים את הנרשמים, מסמנים מי שילם ומעלים אסמכתה על העברת הכסף.`;
+    return `<tr class="${c.active?'':'off'}"><td><b>${esc(c.name)}</b>${c.active?'':' <span class="chip">לא פעיל</span>'}<br><small>${esc(c.coord)} · ${tel(c.phone)}</small></td>
+      <td class="n">${regs.length}</td><td class="n">${regs.reduce((t,g)=>t+g.count,0)}</td>
+      <td class="n">${part('ממתין לתשלום',c.name)+part('שולם לרכז',c.name)}</td><td class="n">${part('ממתין לאישור',c.name)}</td><td class="n">${part('סופי',c.name)}</td>
+      <td><div class="acts" style="gap:6px"><button type="button" class="sm ghost" data-copy="${esc(c.link)}">העתקת קישור</button><a class="btn sm pri" target="_blank" rel="noopener" href="${esc(wa(c.phone,msg))}">שליחה בוואטסאפ</a></div></td></tr>`;
+  });
+  const tot=D.regs.filter(g=>g.status!=='בוטל');
+  $('#centers').innerHTML=`<thead><tr><th>מוקד ורכז</th><th class="n">הרשמות</th><th class="n">משתתפים</th><th class="n">טרם שולם</th><th class="n">ממתין</th><th class="n">סופי</th><th></th></tr></thead><tbody>${rows.join('')}</tbody>
+    <tfoot><tr><th>סה"כ</th><th class="n">${tot.length}</th><th class="n">${D.used}</th><th class="n">${part('ממתין לתשלום')+part('שולם לרכז')}</th><th class="n">${part('ממתין לאישור')}</th><th class="n">${part('סופי')}</th><th></th></tr></tfoot>`;
+}
+$('#centers').addEventListener('click',e=>{const b=e.target.closest('[data-copy]');if(b)copy(b.dataset.copy,b)});
+$('#copyPub').onclick=e=>copy(D.url,e.target);
+$('#copyDoor').onclick=e=>copy(D.url+'?door=1',e.target);
+
+/* ---------- נרשמים ---------- */
+function filters(){
+  const fc=$('#fC'),fs=$('#fS'),c=fc.value,s=fs.value;
+  fc.innerHTML='<option value="">כל המוקדים</option>'+D.centers.map(x=>`<option>${esc(x.name)}</option>`).join('');fc.value=c;
+  fs.innerHTML='<option value="">כל הסטטוסים</option>'+ST.map(x=>`<option>${x}</option>`).join('');fs.value=s;
+}
+function regs(){
+  const q=$('#q').value.trim(),c=$('#fC').value,s=$('#fS').value;
+  const rows=D.regs.filter(g=>(!c||g.center===c)&&(!s||g.status===s)&&(!q||(g.name+' '+g.phone+' '+g.id+' '+g.names).includes(q)));
+  $('#regsSum').textContent=`${rows.length} הרשמות · ${rows.reduce((t,g)=>t+g.count,0)} משתתפים`;
+  $('#regs').innerHTML=rows.length?rows.slice().reverse().map(g=>`<div class="item${g.status==='בוטל'?' off':''}" style="grid-template-columns:minmax(0,1fr) auto">
+    <div><b>${esc(g.name)}</b> · ${g.count} משתתפים · ${esc(g.center)}
+      <small>${tel(g.phone)} · הרשמה ${esc(g.id)} · ${esc(g.date)}${g.proof?' · אסמכתה '+esc(g.proof):''}${g.arrived?' · הגיעו '+g.arrived:''}</small>${g.names?`<small>${esc(g.names)}</small>`:''}</div>
+    <div class="side"><select data-reg="${esc(g.id)}" aria-label="סטטוס" style="min-height:38px;padding:4px 8px">${ST.map(x=>`<option${x===g.status?' selected':''}>${x}</option>`).join('')}</select></div></div>`).join(''):'<p class="empty">אין נרשמים להצגה.</p>';
+}
+for(const id of ['#q','#fC','#fS'])$(id).addEventListener('input',regs);
+$('#regs').addEventListener('change',async e=>{
+  const s=e.target.closest('select[data-reg]');if(!s)return;
+  const g=D.regs.find(x=>x.id===s.dataset.reg);
+  if(!confirm(`לשנות את הסטטוס של ${g.name} ל"${s.value}"?`)){s.value=g.status;return}
+  s.disabled=true;
+  try{Object.assign(g,await call('adminSetStatus',G.code(),g.id,s.value));D.used=D.regs.reduce((t,x)=>t+(x.status==='בוטל'?0:x.count),0);render()}
+  catch(err){alert(errText(err));s.value=g.status;s.disabled=false}
+});
+
+$$('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;$$('[data-tab]').forEach(x=>x.setAttribute('aria-selected',x===b));$$('[data-pane]').forEach(p=>p.classList.toggle('hide',p.dataset.pane!==tab))});
+
+if(G.code())load();else{$('#status').textContent='נדרש קוד ניהול.';G.ask(false)}
+setInterval(()=>{if(!document.hidden&&D&&!$('.fileBox img, .fileBox a'))load()},90000);
+</script>
+</body>
+</html>

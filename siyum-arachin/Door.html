@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<?!= include('Styles') ?>
+<style>
+.door{max-width:640px}
+#q{font-size:20px;min-height:56px}
+.res{border-top:1px solid var(--line);margin-top:10px}
+.res button{all:unset;box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;width:100%;padding:12px 4px;border-bottom:1px solid var(--line);cursor:pointer}
+.res button:hover,.res button:focus-visible{background:var(--soft)}
+.res small{display:block;color:var(--mute);font-size:13px}
+.verdict{border-radius:8px;padding:14px 16px;font-size:18px;font-weight:700;margin:10px 0}
+.verdict.ok{background:var(--okBg);color:var(--ok)}
+.verdict.warn{background:var(--warnBg);color:var(--warn)}
+.verdict.in{background:light-dark(#e2eaf4,#1a2638);color:var(--acc)}
+.big{font-family:"Frank Ruhl Libre",Heebo,serif;font-size:32px;font-weight:900;line-height:1.1;margin:0}
+.step{display:flex;align-items:center;gap:12px;font-size:20px;font-weight:700}
+.step button{min-width:52px;min-height:52px;font-size:24px;padding:0}
+.door .stats{grid-template-columns:repeat(3,minmax(0,1fr))}
+.go{min-height:58px;font-size:19px;width:100%}
+</style>
+</head>
+<body>
+<div class="wrap door">
+  <header class="hero" style="margin-bottom:14px">
+    <p class="kicker">רישום בכניסה</p>
+    <h1 id="title" style="font-size:clamp(28px,6vw,42px)">סיום מסכת ערכין</h1>
+    <div class="stats" id="stats" style="margin:10px 0 0"></div>
+    <div class="status" id="status">טוען…</div>
+  </header>
+
+  <section class="panel" id="searchPanel">
+    <input id="q" type="search" placeholder="שם, טלפון או מספר הרשמה" aria-label="חיפוש נרשם" autocomplete="off">
+    <div class="res" id="res"></div>
+  </section>
+
+  <section class="panel hide" id="card" aria-live="polite"></section>
+</div>
+
+<div class="gate" id="gate">
+  <form id="gateForm" class="panel">
+    <h2>קוד כניסה</h2>
+    <label>הקלידו את הקוד שקיבלתם<input id="gateIn" type="password" autocomplete="current-password"></label>
+    <div class="msg err" id="gateErr"></div>
+    <div class="acts" style="margin-top:8px"><button class="pri" type="submit">כניסה</button></div>
+  </form>
+</div>
+
+<?!= include('Common') ?>
+<script>
+let D=null,cur=null,n=1;
+const G=gate('arachinDoor',()=>load());
+const norm=s=>String(s||'').replace(/["'״׳\-]/g,'').replace(/\s+/g,' ').trim();
+
+async function load(){
+  try{
+    D=await call('doorData',G.code());
+    $('#title').textContent=D.event.title||'סיום מסכת ערכין';
+    stats();search();if(cur)cur=D.regs.find(g=>g.id===cur.id)||null;if(cur&&!$('#card').classList.contains('hide'))card();
+    $('#status').className='status';$('#status').textContent='מעודכן · '+new Date().toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'});
+  }catch(err){
+    const t=errText(err);
+    if(t.includes('ACCESS_DENIED')){$('#status').textContent='נדרש קוד.';G.ask(!!G.code());return}
+    if(t.includes('NO_CODE_SET')){$('#status').className='status err';$('#status').textContent='לא הוגדר קוד לדף הכניסה (DOOR_CODE).';return}
+    $('#status').className='status err';$('#status').textContent='אין חיבור לגיליון: '+t;
+  }
+}
+function stats(){
+  const tot=D.regs.reduce((t,g)=>t+g.count,0),fin=D.regs.filter(g=>g.status==='סופי').reduce((t,g)=>t+g.count,0),arr=D.regs.reduce((t,g)=>t+g.arrived,0);
+  $('#stats').innerHTML=[[arr,'נכנסו'],[tot,'רשומים'],[fin,'רישום סופי']].map(([v,l])=>`<div><b>${v}</b><span>${l}</span></div>`).join('');
+}
+function search(){
+  const q=norm($('#q').value),dq=q.replace(/\D/g,'');
+  if(!D)return;
+  if(q.length<2){$('#res').innerHTML='';return}
+  const hits=D.regs.filter(g=>norm(g.name+' '+g.names).includes(q)||g.id===q||(dq.length>=4&&g.phone.replace(/\D/g,'').includes(dq))).slice(0,30);
+  $('#res').innerHTML=hits.length?hits.map(g=>`<button type="button" data-id="${esc(g.id)}"><div><b>${esc(g.name)}</b> · ${g.count} ${g.count>1?'משתתפים':'משתתף'}<small>${esc(g.center)} · ${esc(g.phone)}${g.names?' · '+esc(g.names):''}</small></div>
+    <div>${g.arrived?`<span class="chip s-paid">נכנסו ${g.arrived}/${g.count}</span>`:chip(g.status)}</div></button>`).join('')
+    :'<p class="empty"><b>לא נמצא ברשימת הנרשמים.</b><br>נסו לחפש לפי טלפון או שם משפחה.</p>';
+}
+$('#q').addEventListener('input',search);
+$('#res').addEventListener('click',e=>{const b=e.target.closest('[data-id]');if(!b)return;cur=D.regs.find(g=>g.id===b.dataset.id);n=Math.max(1,cur.count-cur.arrived);card()});
+
+function card(){
+  const g=cur,fin=g.status==='סופי',rest=g.count-g.arrived;
+  let v=fin?`<div class="verdict ok">✓ רשום · רישום סופי</div>`
+    :`<div class="verdict warn">רשום, אבל הרישום לא סופי: ${esc(g.status)}<br><span style="font-weight:500;font-size:15px">לפי הנוהל: לבדוק תשלום (${ils(g.count*D.price)}) או לפנות למנהל.</span></div>`;
+  if(g.arrived)v+=`<div class="verdict in">נכנסו כבר ${g.arrived} מתוך ${g.count}${g.arrivedAt?' · '+esc(g.arrivedAt):''}</div>`;
+  $('#card').innerHTML=`<p class="big">${esc(g.name)}</p>
+    <p class="sub" style="margin-top:4px">${esc(g.center)} · ${esc(g.phone)} · הרשמה ${esc(g.id)}</p>
+    <p style="margin:8px 0 0"><b>${g.count}</b> ${g.count>1?'משתתפים':'משתתף'}${g.names?': '+esc(g.names):''}</p>
+    ${v}
+    ${rest>0?`${g.count>1?`<div class="step" style="margin:10px 0">נכנסים עכשיו: <button type="button" class="ghost" id="minus" aria-label="פחות">−</button><span id="nv">${n}</span><button type="button" class="ghost" id="plus" aria-label="יותר">+</button></div>`:''}
+      <button type="button" class="go ${fin?'okb':'pri'}" id="in">${fin?'אישור כניסה':'אישור כניסה בכל זאת'}${g.count>1?' – <span id="nv2">'+n+'</span>':''}</button>`:''}
+    <div class="acts" style="margin-top:12px">${g.arrived?'<button type="button" class="ghost" id="undo">ביטול כניסה</button>':''}<button type="button" class="ghost" id="back">חזרה לחיפוש</button><span class="msg" id="cm"></span></div>`;
+  $('#card').classList.remove('hide');$('#searchPanel').classList.add('hide');
+  const set=k=>{n=Math.min(rest,Math.max(1,n+k));$('#nv').textContent=n;$('#nv2').textContent=n};
+  if($('#minus')){$('#minus').onclick=()=>set(-1);$('#plus').onclick=()=>set(1)}
+  if($('#in'))$('#in').onclick=()=>save(g.arrived+n);
+  if($('#undo'))$('#undo').onclick=()=>{if(confirm('לבטל את רישום הכניסה?'))save(0)};
+  $('#back').onclick=back;
+  window.scrollTo(0,0);
+}
+async function save(val){
+  $$('#card button').forEach(b=>b.disabled=true);$('#cm').className='msg';$('#cm').textContent='שומר…';
+  try{
+    const g=await call('checkIn',G.code(),cur.id,val);
+    Object.assign(cur,g);stats();
+    if(val>0){$('#cm').className='msg ok';$('#cm').textContent='נרשם ✓';setTimeout(back,900)}else card();
+  }catch(err){$('#cm').className='msg err';$('#cm').textContent='לא נשמר: '+errText(err);$$('#card button').forEach(b=>b.disabled=false)}
+}
+function back(){cur=null;$('#card').classList.add('hide');$('#searchPanel').classList.remove('hide');$('#q').value='';search();$('#q').focus()}
+
+if(G.code())load();else{$('#status').textContent='נדרש קוד.';G.ask(false)}
+setInterval(()=>{if(!document.hidden&&D)load()},30000);
+</script>
+</body>
+</html>
